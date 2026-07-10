@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `approval.notify` setting (default `on`) — sends a desktop notification when a tool call blocks on the interactive approval prompt, mirroring `ask.notify` / `completion.notify`. Body is limited to the tool name; auto-approved, policy-denied, and headless paths never notify ([#3746](https://github.com/can1357/oh-my-pi/issues/3746))
+
 ## [16.3.15] - 2026-07-09
 
 ### Changed

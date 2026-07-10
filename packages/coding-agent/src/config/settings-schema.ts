@@ -1710,6 +1710,18 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"approval.notify": {
+		type: "enum",
+		values: ["on", "off"] as const,
+		default: "on",
+		ui: {
+			tab: "interaction",
+			group: "Notifications",
+			label: "Tool Approval Notification",
+			description: "Notify when a tool call is waiting for approval",
+		},
+	},
+
 	"recap.enabled": {
 		type: "boolean",
 		default: true,

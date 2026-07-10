@@ -2,7 +2,7 @@
  * Tests for ExtensionRunner - conflict detection, error handling, tool wrapping.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
@@ -17,6 +17,7 @@ import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/ex
 import { Type } from "@oh-my-pi/pi-coding-agent/extensibility/typebox";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { TERMINAL } from "@oh-my-pi/pi-tui";
 import { getProjectAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
 
 describe("ExtensionRunner", () => {
@@ -1191,6 +1192,103 @@ describe("ExtensionRunner", () => {
 			approval: "exec" as const,
 			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
 		};
+
+		// The approval gate fires a desktop notification by default (#3746);
+		// spy it out so lifecycle tests below don't depend on terminal state,
+		// and so the notification tests can assert on calls.
+		let notifySpy: Mock<typeof TERMINAL.sendNotification>;
+		beforeEach(() => {
+			notifySpy = vi.spyOn(TERMINAL, "sendNotification").mockImplementation(() => {});
+		});
+		afterEach(() => {
+			notifySpy.mockRestore();
+		});
+
+		it("sends a desktop notification before the approval prompt is shown", async () => {
+			const order: string[] = [];
+			const result = await loadTestExtensions();
+			const runner = new ExtensionRunner(
+				result.extensions,
+				result.runtime,
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+			);
+			notifySpy.mockImplementation(() => {
+				order.push("notify");
+			});
+			initializeRunner(runner, async () => {
+				order.push("select");
+				return "Approve";
+			});
+
+			const wrapper = new ExtensionToolWrapper(approvalTool, runner);
+			await (wrapper as ExtensionToolWrapper<any>).execute("call-notify", {}, undefined, undefined, {
+				sessionManager,
+				modelRegistry,
+				model: undefined,
+				isIdle: () => true,
+				hasQueuedMessages: () => false,
+				abort: () => {},
+				settings: { get: (key: string) => (key === "tools.approvalMode" ? "always-ask" : {}) } as never,
+			});
+
+			expect(order).toEqual(["notify", "select"]);
+			expect(notifySpy).toHaveBeenCalledWith(
+				expect.objectContaining({ body: "Approval required for dangerous_tool", type: "approval" }),
+			);
+		});
+
+		it("suppresses the notification when approval.notify is off", async () => {
+			const result = await loadTestExtensions();
+			const runner = new ExtensionRunner(
+				result.extensions,
+				result.runtime,
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+			);
+			initializeRunner(runner, async () => "Approve");
+
+			const wrapper = new ExtensionToolWrapper(approvalTool, runner);
+			await (wrapper as ExtensionToolWrapper<any>).execute("call-notify-off", {}, undefined, undefined, {
+				sessionManager,
+				modelRegistry,
+				model: undefined,
+				isIdle: () => true,
+				hasQueuedMessages: () => false,
+				abort: () => {},
+				settings: {
+					get: (key: string) => {
+						if (key === "tools.approvalMode") return "always-ask";
+						if (key === "approval.notify") return "off";
+						return {};
+					},
+				} as never,
+			});
+
+			expect(notifySpy).not.toHaveBeenCalled();
+		});
+
+		it("does not notify when no interactive UI is available", async () => {
+			const result = await loadTestExtensions();
+			const runner = new ExtensionRunner(
+				result.extensions,
+				result.runtime,
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+			);
+
+			const wrapper = new ExtensionToolWrapper(approvalTool, runner);
+			await expect(
+				(wrapper as ExtensionToolWrapper<any>).execute("call-notify-headless", {}, undefined, undefined, {
+					settings: { get: (key: string) => (key === "tools.approvalMode" ? "always-ask" : {}) },
+				} as never),
+			).rejects.toThrow("requires approval but no interactive UI available");
+
+			expect(notifySpy).not.toHaveBeenCalled();
+		});
 
 		it("emits requested before waiting and resolved after approval", async () => {
 			const events: Array<{ type: string; approved?: boolean }> = [];

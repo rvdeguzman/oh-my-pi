@@ -3,6 +3,7 @@
  */
 import type { AgentTool, AgentToolContext, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent, Static, TextContent, TSchema } from "@oh-my-pi/pi-ai";
+import { TERMINAL } from "@oh-my-pi/pi-tui";
 import type { Settings } from "../../config/settings";
 import type { Theme } from "../../modes/theme/theme";
 import { type ApprovalMode, formatApprovalPrompt, requiresApproval } from "../../tools/approval";
@@ -159,6 +160,20 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 						`  2. Add tools.approval.${this.tool.name}: allow to config\n` +
 						`  3. Use an interactive UI to approve the tool call`,
 				);
+			}
+
+			// Desktop notification: this terminal is now blocked on an approval
+			// prompt (#3746). Placed after the hasUI throw so the headless path —
+			// where no prompt ever shows — never notifies; auto-approved and
+			// policy-denied calls were already filtered by requiresApproval.
+			if (settings?.get("approval.notify") !== "off") {
+				TERMINAL.sendNotification({
+					title: context?.sessionManager?.getSessionName() || "Oh My Pi",
+					body: `Approval required for ${this.tool.name}`,
+					type: "approval",
+					urgency: "normal",
+					actions: "focus",
+				});
 			}
 
 			const uiContext = this.runner.getUIContext();
